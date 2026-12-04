@@ -3500,7 +3500,7 @@ main { padding-bottom: 110px !important; }
                 <div class="flex flex-wrap justify-between items-center gap-2 text-xs font-bold border-t border-b border-slate-200 py-2 mb-4">
                     <span>Gross Accrued Interest: <strong id="printGrossInterest" class="text-amber-700">₹0.00</strong></span>
                     <span>Interest Paid to Date: <strong id="printInterestPaid" class="text-purple-700">₹0.00</strong></span>
-                    <span id="printRoundOffSpan" class="hidden">Round Off Adjusted: <strong id="printRoundOffTotal" class="text-sky-700">₹0.00</strong></span>
+                    <span id="printRoundOffSpan" class="hidden">Round Off (Write Off): <strong id="printRoundOffTotal" class="text-sky-700">₹0.00</strong></span>
                     <span>Pending Unpaid Interest: <strong id="printPendingInterest" class="text-rose-700">₹0.00</strong></span>
                 </div>
 
@@ -4622,7 +4622,7 @@ main { padding-bottom: 110px !important; }
 
                 <!-- Round Off Helper Banner (Shown when Round Off is selected) -->
                 <div id="txnRoundOffBanner" class="hidden bg-sky-50 border border-sky-200 text-sky-900 rounded-xl px-3 py-2 text-[11px] font-semibold flex items-center justify-between gap-2">
-                    <span><i class="fa-solid fa-wand-magic-sparkles text-sky-600 mr-1"></i> Round Off adjusts/waives remaining paise or small balance on the party account.</span>
+                    <span><i class="fa-solid fa-wand-magic-sparkles text-sky-600 mr-1"></i> Round Off (Write-Off) waives remaining payable balance so Total Payable becomes ₹0.00.</span>
                 </div>
 
                 <div class="grid grid-cols-2 gap-2">
@@ -5080,10 +5080,29 @@ main { padding-bottom: 110px !important; }
             const greetingSubtextEl = document.getElementById('seasonalSubtext');
             const adminNameEl = document.getElementById('dashboardAdminName');
 
-            if (greetingTextEl) greetingTextEl.innerText = timeGreeting;
-            if (greetingIconEl) greetingIconEl.innerText = timeIcon;
-            if (greetingSubtextEl) greetingSubtextEl.innerText = subtext;
-            if (adminNameEl) adminNameEl.innerText = `Welcome, ${appUsername}`;
+            const lang = (window.SFLang && typeof window.SFLang.get === 'function') ? window.SFLang.get() : 'en';
+            const tr = (txt) => (lang !== 'en' && window.SFLang && typeof window.SFLang.translate === 'function') ? window.SFLang.translate(txt) : txt;
+
+            if (greetingTextEl) {
+                if (greetingTextEl.firstChild && greetingTextEl.firstChild.nodeType === 3) {
+                    greetingTextEl.firstChild.__i18nOrig = timeGreeting;
+                }
+                greetingTextEl.textContent = tr(timeGreeting);
+            }
+            if (greetingIconEl) greetingIconEl.textContent = timeIcon;
+            if (greetingSubtextEl) {
+                if (greetingSubtextEl.firstChild && greetingSubtextEl.firstChild.nodeType === 3) {
+                    greetingSubtextEl.firstChild.__i18nOrig = subtext;
+                }
+                greetingSubtextEl.textContent = tr(subtext);
+            }
+            if (adminNameEl) {
+                const welcomeText = `Welcome, ${appUsername}`;
+                if (adminNameEl.firstChild && adminNameEl.firstChild.nodeType === 3) {
+                    adminNameEl.firstChild.__i18nOrig = welcomeText;
+                }
+                adminNameEl.textContent = tr(welcomeText);
+            }
         }
 
         // ==================== GOLD RATE SYNC & ESTIMATOR ENGINE ====================
@@ -6680,6 +6699,9 @@ window.addEventListener('DOMContentLoaded', () => {
             document.getElementById('txnPartySearchInput').value = partyName;
             document.getElementById('txnAutocompleteSuggestions').classList.add('hidden');
             document.getElementById('clearTxnSearchBtn').classList.remove('hidden');
+            if (document.getElementById('txnType')?.value === 'ROUND_OFF') {
+                onTxnTypeChange();
+            }
         }
 
         function clearTxnPartySearch() {
@@ -7183,11 +7205,21 @@ window.addEventListener('DOMContentLoaded', () => {
             const typeVal = document.getElementById('txnType')?.value;
             const banner = document.getElementById('txnRoundOffBanner');
             const modeEl = document.getElementById('txnMode');
+            const amtEl = document.getElementById('txnAmount');
+            const partyId = document.getElementById('txnPartyId')?.value;
+            const editId = document.getElementById('txnEditId')?.value;
             if (banner) {
                 if (typeVal === 'ROUND_OFF') {
                     banner.classList.remove('hidden');
                     if (modeEl && modeEl.value === 'Cash') {
                         modeEl.value = 'Adjustment';
+                    }
+                    if (amtEl && partyId && !editId) {
+                        const dateStr = document.getElementById('txnDate')?.value || new Date().toISOString().split('T')[0];
+                        const m = calculatePartyMetrics(partyId, dateStr);
+                        if (m.totalPayable > 0) {
+                            amtEl.value = m.totalPayable.toFixed(2);
+                        }
                     }
                 } else {
                     banner.classList.add('hidden');
@@ -7342,9 +7374,18 @@ window.addEventListener('DOMContentLoaded', () => {
             });
 
             grossInterest = Math.max(0, grossInterest);
-            const netBalance = Math.max(0, totalGiven - totalReceived - roundOffTotal);
-            const pendingInterest = Math.max(0, grossInterest - interestPaidTotal);
-            const totalPayable = netBalance + pendingInterest;
+            let netBalance = Math.max(0, totalGiven - totalReceived);
+            let pendingInterest = Math.max(0, grossInterest - interestPaidTotal);
+
+            // Round Off acts as a write-off against remaining payable (principal + pending interest) so Total Payable can reach ₹0.00
+            if (roundOffTotal > 0) {
+                const prinWriteOff = Math.min(netBalance, roundOffTotal);
+                netBalance = Math.max(0, netBalance - prinWriteOff);
+                const remWriteOff = Math.max(0, roundOffTotal - prinWriteOff);
+                pendingInterest = Math.max(0, pendingInterest - remWriteOff);
+            }
+
+            const totalPayable = Math.max(0, netBalance + pendingInterest);
 
             return { totalGiven, totalReceived, roundOffTotal, netBalance, grossInterest, interestPaidTotal, pendingInterest, totalPayable };
         }
@@ -7725,7 +7766,7 @@ window.addEventListener('DOMContentLoaded', () => {
             msg += `*Total Credit Given:* ${formatINR(metrics.totalGiven)}\n`;
             msg += `*Principal Received:* ${formatINR(metrics.totalReceived)}\n`;
             if (metrics.roundOffTotal > 0) {
-                msg += `*Round Off Adjusted:* ${formatINR(metrics.roundOffTotal)}\n`;
+                msg += `*Round Off (Write Off):* ${formatINR(metrics.roundOffTotal)}\n`;
             }
             msg += `*Pending Principal:* ${formatINR(metrics.netBalance)}\n`;
             msg += `*Gross Accrued Interest:* ${formatINR(metrics.grossInterest)}\n`;
@@ -8251,7 +8292,7 @@ window.addEventListener('DOMContentLoaded', () => {
                 let tClass = 'text-rose-700';
                 if (t.type === 'RECEIVED') { tLabel = 'PRINCIPAL REC.'; tClass = 'text-emerald-700'; }
                 else if (t.type === 'INTEREST_PAID') { tLabel = 'INT. PAID'; tClass = 'text-purple-700'; }
-                else if (t.type === 'ROUND_OFF') { tLabel = 'ROUND OFF'; tClass = 'text-sky-700'; }
+                else if (t.type === 'ROUND_OFF') { tLabel = 'ROUND OFF (WRITE OFF)'; tClass = 'text-sky-700'; }
                 return `
                 <tr class="border-b border-slate-200">
                     <td class="p-2 font-bold">${formatDateDDMMYYYY(t.date)}</td>
@@ -13981,6 +14022,20 @@ const SfLink = (() => {
       "Back to Home Dashboard": "ಮುಖಪುಟ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್‌ಗೆ ಹಿಂತಿರುಗಿ",
       "Welcome, Admin": "ಸ್ವಾಗತ, ನಿರ್ವಾಹಕರು",
       "Good Day": "ಶುಭ ದಿನ",
+      "Good Morning": "ಶುಭೋದಯ",
+      "Good Afternoon": "ಶುಭ ಮಧ್ಯಾಹ್ನ",
+      "Good Evening": "ಶುಭ ಸಂಜೆ",
+      "Good Night": "ಶುಭ ರಾತ್ರಿ",
+      "Happy New Year": "ಹೊಸ ವರ್ಷದ ಶುಭಾಶಯಗಳು",
+      "Happy Pongal": "ಮಕರ ಸಂಕ್ರಾಂತಿ / ಪೊಂಗಲ್ ಶುಭಾಶಯಗಳು",
+      "Happy Republic Day": "ಗಣರಾಜ್ಯೋತ್ಸವದ ಶುಭಾಶಯಗಳು",
+      "Happy Independence Day": "ಸ್ವಾತಂತ್ರ್ಯ ದಿನಾಚರಣೆಯ ಶುಭಾಶಯಗಳು",
+      "Happy Diwali": "ದೀಪಾವಳಿ ಹಬ್ಬದ ಶುಭಾಶಯಗಳು",
+      "Wishing you financial success & happiness!": "ನಿಮಗೆ ಆರ್ಥಿಕ ಯಶಸ್ಸು ಮತ್ತು ಸಂತೋಷವನ್ನು ಹಾರೈಸುತ್ತೇವೆ!",
+      "May this harvest festival bring prosperity!": "ಈ ಸುಗ್ಗಿಯ ಹಬ್ಬವು ಸಮೃದ್ಧಿಯನ್ನು ತರಲಿ!",
+      "Wishing you a proud Republic Day!": "ನಿಮಗೆ ಹೆಮ್ಮೆಯ ಗಣರಾಜ್ಯೋತ್ಸವದ ಶುಭಾಶಯಗಳು!",
+      "Celebrating growth & independence!": "ಪ್ರಗತಿ ಮತ್ತು ಸ್ವಾತಂತ್ರ್ಯದ ಸಂಭ್ರಮಾಚರಣೆ!",
+      "May the festival of lights bring wealth & prosperity!": "ದೀಪಗಳ ಹಬ್ಬವು ಸಂಪತ್ತು ಮತ್ತು ಸಮೃದ್ಧಿಯನ್ನು ತರಲಿ!",
       "Have a productive day managing your ledger.": "ನಿಮ್ಮ ಲೆಡ್ಜರ್ ನಿರ್ವಹಣೆಯಲ್ಲಿ ಶುಭ ದಿನವಾಗಲಿ.",
       "Net Principal Outstanding": "ನಿವ್ವಳ ಬಾಕಿ ಅಸಲು",
       "Net principal balance": "ನಿವ್ವಳ ಅಸಲು ಬಾಕಿ",
@@ -14781,6 +14836,20 @@ const SfLink = (() => {
       "Back to Home Dashboard": "ഹോം ഡാഷ്‌ബോർഡിലേക്ക് മടങ്ങുക",
       "Welcome, Admin": "സ്വാഗതം, അഡ്മിൻ",
       "Good Day": "ശുഭദിനം",
+      "Good Morning": "സുപ്രഭാതം",
+      "Good Afternoon": "ശുഭ മധ്യാഹ്നം",
+      "Good Evening": "ശുഭ സായാഹ്നം",
+      "Good Night": "ശുഭ രാത്രി",
+      "Happy New Year": "പുതുവത്സരാശംസകൾ",
+      "Happy Pongal": "പൊങ്കൽ ആശംസകൾ",
+      "Happy Republic Day": "റിപ്പബ്ലിക് ദിനാശംസകൾ",
+      "Happy Independence Day": "സ്വാതന്ത്ര്യദിനാശംസകൾ",
+      "Happy Diwali": "ദീപാവലി ആശംസകൾ",
+      "Wishing you financial success & happiness!": "നിങ്ങൾക്ക് സാമ്പത്തിക വിജയവും സന്തോഷവും ആശംസിക്കുന്നു!",
+      "May this harvest festival bring prosperity!": "ഈ വിളവെടുപ്പ് ഉത്സവം സമൃദ്ധി കൊണ്ടുവരട്ടെ!",
+      "Wishing you a proud Republic Day!": "അഭിമാനകരമായ റിപ്പബ്ലിക് ദിനാശംസകൾ!",
+      "Celebrating growth & independence!": "വളർച്ചയും സ്വാതന്ത്ര്യവും ആഘോഷിക്കുന്നു!",
+      "May the festival of lights bring wealth & prosperity!": "ദീപങ്ങളുടെ ഉത്സവം സമ്പത്തും സമൃദ്ധിയും കൊണ്ടുവരട്ടെ!",
       "Have a productive day managing your ledger.": "നിങ്ങളുടെ ലെഡ്ജർ കൈകാര്യം ചെയ്യുന്നതിൽ നല്ലൊരു ദിവസം ആശംസിക്കുന്നു.",
       "Net Principal Outstanding": "ബാക്കിയുള്ള ആകെ മുതൽ",
       "Net principal balance": "അറ്റ മുതൽ ബാലൻസ്",
@@ -15531,6 +15600,7 @@ const SfLink = (() => {
   // Dynamic pattern rules for variable counts/labels (e.g. "0 Parties", "Showing 0 of 0 customers", etc.)
   const dynamicRules = {
     kn: [
+      [/^Welcome,\s*(.*)$/i, 'ಸ್ವಾಗತ, $1'],
       [/^(\d+)\s+Parties$/i, '$1 ಪಾರ್ಟಿಗಳು'],
       [/^(\d+)\s+Entries$/i, '$1 ದಾಖಲೆಗಳು'],
       [/^(\d+)\s+Records$/i, '$1 ದಾಖಲೆಗಳು'],
@@ -15569,6 +15639,7 @@ const SfLink = (() => {
       [/^Excel Stored:\s*(\d+)\s*new,\s*(\d+)\s*updated!$/i, 'ಎಕ್ಸೆಲ್ ಸಂಗ್ರಹಿಸಲಾಗಿದೆ: $1 ಹೊಸದು, $2 ನವೀಕರಿಸಲಾಗಿದೆ!']
     ],
     ml: [
+      [/^Welcome,\s*(.*)$/i, 'സ്വാഗതം, $1'],
       [/^(\d+)\s+Parties$/i, '$1 പാർട്ടികൾ'],
       [/^(\d+)\s+Entries$/i, '$1 എൻട്രികൾ'],
       [/^(\d+)\s+Records$/i, '$1 റെക്കോർഡുകൾ'],
@@ -15861,6 +15932,9 @@ const SfLink = (() => {
     walk(document.body, lang);
     highlightButtons(lang);
     busy = false;
+    if (typeof updateDashboardGreetings === 'function') {
+      try { updateDashboardGreetings(); } catch (e) {}
+    }
     if (obs) obs.takeRecords();
 
     if (!silent) {
@@ -15978,5 +16052,98 @@ const SfLink = (() => {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', update); else update();
 })();
 </script>
+
+<!-- Sfinsys Pro: first-launch device permission setup -->
+<style id="sfDevicePermissionSetupStyle">
+#sfDevicePermissionSetup{position:fixed;inset:0;z-index:2147482000;background:rgba(8,20,38,.58);display:none;align-items:center;justify-content:center;padding:18px}
+#sfDevicePermissionSetup .sf-perm-card{width:min(100%,440px);max-height:90vh;overflow:auto;background:#fff;color:#10233d;border-radius:22px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,.28);font-family:system-ui,sans-serif}
+#sfDevicePermissionSetup h2{font-size:20px;font-weight:800;margin:0 0 6px}
+#sfDevicePermissionSetup .sf-perm-row{padding:13px 0;border-bottom:1px solid #e7edf5}
+#sfDevicePermissionSetup .sf-perm-row p{font-size:12px;color:#607086;margin:4px 0 9px;line-height:1.45}
+#sfDevicePermissionSetup button{border:0;border-radius:11px;padding:10px 13px;font-size:12px;font-weight:800;background:#0a5bb8;color:#fff}
+#sfDevicePermissionSetup button.secondary{background:#edf3fa;color:#163452}
+#sfDevicePermissionSetup .sf-perm-status{font-size:11px;font-weight:700;color:#087b55;margin-left:7px}
+</style>
+<div id="sfDevicePermissionSetup" role="dialog" aria-modal="true" aria-labelledby="sfPermTitle">
+ <div class="sf-perm-card">
+  <h2 id="sfPermTitle">Set up device access</h2>
+  <p style="font-size:12px;color:#607086;line-height:1.5;margin:0">Allow only the features you want to use. Android will show its own permission or biometric confirmation when supported. You can skip and decide later.</p>
+  <div class="sf-perm-row">
+   <strong style="font-size:14px">Fingerprint / biometric</strong><span id="sfPermBioStatus" class="sf-perm-status"></span>
+   <p>Register this device's fingerprint or screen-lock biometric for Sfinsys Pro login. Your existing PIN login remains available.</p>
+   <button type="button" onclick="sfSetupBiometric()">Enable fingerprint</button>
+  </div>
+  <div class="sf-perm-row">
+   <strong style="font-size:14px">Camera</strong><span id="sfPermCameraStatus" class="sf-perm-status"></span>
+   <p>Allow camera access for QR scanning and device-link features. The camera preview is stopped immediately after checking permission.</p>
+   <button type="button" onclick="sfSetupCamera()">Allow camera</button>
+  </div>
+  <div class="sf-perm-row">
+   <strong style="font-size:14px">Contacts</strong><span id="sfPermContactStatus" class="sf-perm-status"></span>
+   <p>For privacy, Android/Chrome normally opens a contact picker only when you tap Select Contact. Sfinsys Pro does not request unrestricted access to your whole address book from this web app.</p>
+   <button type="button" class="secondary" onclick="sfSetupContacts()">Check contact picker</button>
+  </div>
+  <div style="display:flex;gap:9px;justify-content:flex-end;padding-top:16px">
+   <button type="button" class="secondary" onclick="sfDismissPermissionSetup()">Not now</button>
+   <button type="button" onclick="sfDismissPermissionSetup()">Continue</button>
+  </div>
+ </div>
+</div>
+<script id="sfDevicePermissionSetupScript">
+(function(){
+ const KEY='sfinsys_device_permission_setup_v1';
+ function show(){ 
+  try{if(localStorage.getItem(KEY)==='done')return;}catch(e){}
+  const login=document.getElementById('loginOverlay');
+  if(login && !login.classList.contains('hidden')) return;
+  const el=document.getElementById('sfDevicePermissionSetup');
+  if(el) el.style.display='flex';
+ }
+ window.sfDismissPermissionSetup=function(){
+  const el=document.getElementById('sfDevicePermissionSetup');
+  if(el) el.style.display='none';
+  try{localStorage.setItem(KEY,'done');}catch(e){}
+ };
+ window.sfSetupCamera=async function(){
+  const st=document.getElementById('sfPermCameraStatus');
+  try{
+   if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Camera access requires HTTPS or an Android app WebView with camera support.');
+   const stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+   stream.getTracks().forEach(t=>t.stop());
+   if(st)st.textContent='Permission granted';
+  }catch(e){if(st)st.textContent=e.name==='NotAllowedError'?'Permission denied':'Not available';}
+ };
+ window.sfSetupContacts=async function(){
+  const st=document.getElementById('sfPermContactStatus');
+  try{
+   if(!navigator.contacts || typeof navigator.contacts.select!=='function') throw new Error('Use Select Contact inside the app; this browser does not expose the Contact Picker API.');
+   const props=await navigator.contacts.getProperties();
+   const fields=['name','tel'].filter(x=>props.includes(x));
+   await navigator.contacts.select(fields.length?fields:['name','tel'],{multiple:false});
+   if(st)st.textContent='Picker opened';
+  }catch(e){if(st)st.textContent=e.name==='AbortError'?'Cancelled':'Available when selecting a contact';}
+ };
+ window.sfSetupBiometric=async function(){
+  const st=document.getElementById('sfPermBioStatus');
+  try{
+   if(typeof window.enableBiometricLogin!=='function') throw new Error('Biometric setup is unavailable.');
+   const ok=await window.enableBiometricLogin();
+   if(st)st.textContent=ok?'Enabled':'Not enabled';
+  }catch(e){if(st)st.textContent='Sign in and try from Settings';}
+ };
+ document.addEventListener('DOMContentLoaded',function(){
+  let attempts=0;
+  const waitForLogin= setInterval(function(){
+   attempts++;
+   const login=document.getElementById('loginOverlay');
+   if((!login || login.classList.contains('hidden')) && attempts>=3){
+    clearInterval(waitForLogin); show();
+   } else if(attempts>=90){clearInterval(waitForLogin);}
+  },1000);
+ });
+ window.addEventListener('pageshow',function(){setTimeout(show,1200);});
+})();
+</script>
+
 </body>
 </html>
